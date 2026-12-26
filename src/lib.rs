@@ -215,7 +215,7 @@ pub trait Standalone: Sized {
     fn create(
         args: ArgMatches,
         config: Self::Config,
-        // XXX this shouldn't be here
+        // ISSUE 18: eliminate this argumnent after refactoring upstream users.
         shutdown: &ShutdownFlag
     ) -> Result<(Self, Self::CreateCleanup), Self::CreateErrorCleanup>;
 }
@@ -411,6 +411,9 @@ pub trait StandaloneService: Standalone {
                     error!("failed to detach from terminal: {}", err);
                 }
             }
+
+            // ISSUE 18: move the creation of the shutdown flag inside
+            // the call to create.
 
             // Register signal handlers and start the service.
             if let Ok(flag) = shutdown_signals(true, Self::NWAKERS) {
