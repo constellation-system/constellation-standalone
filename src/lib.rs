@@ -627,9 +627,7 @@ struct Args {
 }
 
 struct ServiceArgs {
-    /// Path to pidfile.
     pidfile: PathBuf,
-    /// Run directory.
     rundir: PathBuf,
     user: Option<String>,
     group: Option<String>,
