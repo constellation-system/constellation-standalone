@@ -66,6 +66,7 @@ use log::debug;
 use log::error;
 use log::info;
 use log::trace;
+use log::warn;
 use log4rs::Config;
 use log4rs::Handle;
 use log4rs::append::console::ConsoleAppender;
@@ -211,11 +212,14 @@ pub trait Standalone: Sized {
     ///
     /// - `config`: Configuration that was loaded.
     ///
+    /// - `unsafe_mode`: Whether to run in unsafe mode.
+    ///
     /// - `shutdown`: The [`ShutdownFlag`] to use for shutdown signalling.
     fn create(
         args: ArgMatches,
         config: Self::Config,
-        // XXX this shouldn't be here
+        unsafe_mode: bool,
+        // ISSUE 18: eliminate this argumnent after refactoring upstream users.
         shutdown: &ShutdownFlag
     ) -> Result<(Self, Self::CreateCleanup), Self::CreateErrorCleanup>;
 }
@@ -357,8 +361,11 @@ pub trait StandaloneService: Standalone {
         let cmd = service_cmdargs::<Self>();
         let cmd = Self::cmdargs(cmd);
         let mut arg_matches = cmd.get_matches();
-        let Args { confdir, loglvl } = match get_args::<Self>(&mut arg_matches)
-        {
+        let Args {
+            confdir,
+            loglvl,
+            unsafe_mode
+        } = match get_args::<Self>(&mut arg_matches) {
             Ok(args) => args,
             Err(err) => {
                 eprintln!("{}", err);
@@ -390,6 +397,11 @@ pub trait StandaloneService: Standalone {
         // Set up the permanent logger.
         log_setup::<Self>(&dirs, &handle);
 
+        if unsafe_mode {
+            warn!(target: "standalone",
+                  "running with unsafe features enabled")
+        }
+
         if let Some(config) = load_config::<Self>(&dirs) {
             if daemon {
                 let daemon =
@@ -412,9 +424,12 @@ pub trait StandaloneService: Standalone {
                 }
             }
 
+            // ISSUE 18: move the creation of the shutdown flag inside
+            // the call to create.
+
             // Register signal handlers and start the service.
             if let Ok(flag) = shutdown_signals(true, Self::NWAKERS) {
-                match Self::create(arg_matches, config, &flag) {
+                match Self::create(arg_matches, config, unsafe_mode, &flag) {
                     Ok((app, create_cleanup)) => match app.run(rundir, flag) {
                         Ok(run_cleanup) => {
                             Self::join(create_cleanup, run_cleanup);
@@ -535,8 +550,11 @@ pub trait StandaloneApp: Standalone {
         let cmd = cmdargs_setup::<Self>();
         let cmd = Self::cmdargs(cmd);
         let mut arg_matches = cmd.get_matches();
-        let Args { confdir, loglvl } = match get_args::<Self>(&mut arg_matches)
-        {
+        let Args {
+            confdir,
+            loglvl,
+            unsafe_mode
+        } = match get_args::<Self>(&mut arg_matches) {
             Ok(args) => args,
             Err(err) => {
                 eprintln!("{}", err);
@@ -554,10 +572,15 @@ pub trait StandaloneApp: Standalone {
         // Set up the permanent logger.
         log_setup::<Self>(&dirs, &handle);
 
+        if unsafe_mode {
+            warn!(target: "standalone",
+                  "running with unsafe features enabled")
+        }
+
         if let Some(config) = load_config::<Self>(&dirs) {
             // Register signal handlers and start the service.
             if let Ok(flag) = shutdown_signals(true, Self::NWAKERS) {
-                match Self::create(arg_matches, config, &flag) {
+                match Self::create(arg_matches, config, unsafe_mode, &flag) {
                     Ok((app, create_cleanup)) => match app.run(flag) {
                         Ok(()) => {
                             Self::cleanup(create_cleanup);
@@ -599,13 +622,12 @@ struct Args {
     /// Initial logging level.
     loglvl: LevelFilter,
     /// Configuration directory.
-    confdir: Option<PathBuf>
+    confdir: Option<PathBuf>,
+    unsafe_mode: bool
 }
 
 struct ServiceArgs {
-    /// Path to pidfile.
     pidfile: PathBuf,
-    /// Run directory.
     rundir: PathBuf,
     user: Option<String>,
     group: Option<String>,
@@ -927,10 +949,12 @@ fn get_args<S: Standalone>(args: &mut ArgMatches) -> Result<Args, String> {
         }
     }?
     .unwrap_or(verbose_lvl);
+    let unsafe_mode = args.remove_one("unsafe").unwrap_or(false);
 
     Ok(Args {
         loglvl: loglvl,
-        confdir: confdir
+        confdir: confdir,
+        unsafe_mode: unsafe_mode
     })
 }
 
@@ -978,7 +1002,11 @@ fn cmdargs_setup<S: Standalone>() -> Command {
             .short('v')
             .long("verbose")
             .help("Increase logging verbosity")
-            .action(ArgAction::Count)
+            .action(ArgAction::Count),
+        Arg::new("unsafe")
+            .long("unsafe")
+            .help("Enable unsafe features")
+            .action(ArgAction::SetTrue)
     ])
 }
 
